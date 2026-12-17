@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "local-marker",
+  "objective": "Create the fixture marker using the Crowbar tool and read back the recorded observation.",
+  "fixture": "localMarker",
+  "timeoutSeconds": 60,
+  "maxToolCalls": 8
+}
