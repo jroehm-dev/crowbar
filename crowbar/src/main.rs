@@ -94,6 +94,67 @@ impl Mission {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example() -> Value {
+        serde_json::from_str(include_str!("../examples/marker.json")).unwrap()
+    }
+
+    #[test]
+    fn mission_rejects_unknown_scope_and_schema() {
+        assert!(Mission::load(&serde_json::to_vec(&example()).unwrap()).is_ok());
+        let mut invalid = example();
+        invalid["allowedOrigins"] = json!(["https://example.invalid"]);
+        assert!(Mission::load(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        let mut invalid = example();
+        invalid["schemaVersion"] = json!(2);
+        assert!(Mission::load(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+
+    #[test]
+    fn mission_rejects_unsafe_ids_and_invalid_budgets() {
+        for (field, value) in [
+            ("id", json!("../outside")),
+            ("objective", json!("  ")),
+            ("timeoutSeconds", json!(0)),
+            ("timeoutSeconds", json!(301)),
+            ("maxToolCalls", json!(0)),
+            ("maxToolCalls", json!(101)),
+        ] {
+            let mut invalid = example();
+            invalid[field] = value;
+            assert!(
+                Mission::load(&serde_json::to_vec(&invalid).unwrap()).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn dispatch_rejects_unknown_tools_and_enforces_the_run_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut configuration = example();
+        configuration["maxToolCalls"] = json!(2);
+        let mission = Mission::load(&serde_json::to_vec(&configuration).unwrap()).unwrap();
+        let mut run = Run {
+            board: Blackboard::open(&temp.path().join("run.sqlite"), StoreKind::Ontology).unwrap(),
+            mission: &mission,
+            marker: temp.path().join("marker"),
+            calls: 0,
+        };
+        assert!(!run.call("unknown_tool", &json!({})).unwrap().0);
+        assert!(!run.marker.exists());
+        assert!(run.call("place_fixture_marker", &json!({})).unwrap().0);
+        assert!(
+            run.call("search_blackboard", &json!({"query": "marker"}))
+                .is_err()
+        );
+        assert_eq!(fs::read(&run.marker).unwrap(), MARKER);
+    }
+}
+
 pub struct Run<'a> {
     board: Blackboard,
     mission: &'a Mission,

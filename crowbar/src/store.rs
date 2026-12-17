@@ -108,3 +108,57 @@ impl Blackboard {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_is_visible_to_another_connection_before_outcome() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("run.sqlite");
+        let board = Blackboard::open(&path, StoreKind::Transcript).unwrap();
+        let id = board
+            .dispatch("attachment-1", "place_fixture_marker", &json!({}))
+            .unwrap();
+        let reader = Connection::open(&path).unwrap();
+        let unresolved = || {
+            reader
+                .query_row(
+                    "SELECT count(*) FROM actions
+                 LEFT JOIN outcomes ON actions.id=outcomes.action_id
+                 WHERE actions.id=?1 AND outcomes.action_id IS NULL",
+                    [id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(unresolved(), 1);
+        board
+            .finish(id, false, &json!({"error": "fixture error"}))
+            .unwrap();
+        assert_eq!(unresolved(), 0);
+        assert!(board.finish(id, true, &json!({})).is_err());
+    }
+
+    #[test]
+    fn search_is_case_insensitive_bounded_and_returns_latest_first() {
+        let temp = tempfile::tempdir().unwrap();
+        let board =
+            Blackboard::open(&temp.path().join("run.sqlite"), StoreKind::Dictionary).unwrap();
+        for _ in 0..12 {
+            let id = board
+                .dispatch("attachment-1", "place_fixture_marker", &json!({}))
+                .unwrap();
+            board
+                .observe(id, "Fixture Marker", "Observation recorded")
+                .unwrap();
+        }
+        let matches = board.search("fIXTURE markER").unwrap();
+        assert_eq!(matches.len(), 10);
+        assert_eq!(matches[0]["actionRef"], 12);
+        assert_eq!(matches[9]["actionRef"], 3);
+        assert!(board.search("no such marker").unwrap().is_empty());
+        assert!(board.search(&"x".repeat(257)).is_err());
+    }
+}
